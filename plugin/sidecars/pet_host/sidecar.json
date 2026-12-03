@@ -1,0 +1,21 @@
+{
+  "command": "node",
+  "args": ["main.mjs"],
+  "restart_policy": "always",
+  "display_name": "哈基米桌宠",
+  "description": "全身 Q 版 Gemini 哈基米 macOS 桌面宠物控制中心：独立开关桌宠显隐、缩放、置顶策略、甩抛物理、桌底漫游与实时反重力状态联动。",
+  "has_web_ui": true,
+  "agent_permissions": {
+    "allows_user_interactions": false
+  },
+  "ui_config": {
+    "display_name": "哈基米桌宠",
+    "views": [
+      {
+        "path": "/pane",
+        "entrypoint": "SIDECAR_UI_ENTRYPOINT_AUX_PANE",
+        "title": "哈基米桌宠"
+      }
+    ]
+  }
+}

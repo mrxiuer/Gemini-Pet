@@ -1,0 +1,175 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>哈基米桌宠控制中心</title>
+  <script src="/preload.js"></script>
+  <link rel="stylesheet" href="/styles.css" />
+</head>
+<body>
+  <div class="panel-shell">
+    <!-- 顶部英雄卡：实时立绘预览 + 运行态 -->
+    <section class="hero-card">
+      <div class="hero-avatar-wrap">
+        <img id="preview-sprite" src="/sprites/idle.png" alt="Gemini 哈基米" />
+        <span id="preview-badge" class="mini-badge hidden">!</span>
+      </div>
+      <div class="hero-meta">
+        <div class="hero-title-row">
+          <h1>Gemini 哈基米</h1>
+          <span id="overlay-pill" class="status-pill online">桌宠运行中</span>
+        </div>
+        <p id="status-detail" class="status-detail">正在同步反重力实时状态...</p>
+        <div class="hero-stats">
+          <span id="mood-chip" class="meta-chip">状态：待机</span>
+          <span id="pet-count-chip" class="meta-chip">♥ 摸头 0 次</span>
+        </div>
+      </div>
+    </section>
+
+    <!-- 核心总开关：独立控制桌宠显示 / 隐藏 -->
+    <section class="card master-card">
+      <div class="row-between">
+        <div>
+          <div class="row-title">显示桌面宠物</div>
+          <div class="row-desc">随时开关桌宠显隐，隐藏后仍保持后台状态联动</div>
+        </div>
+        <label class="switch" aria-label="显示桌面宠物">
+          <input id="toggle-visible" type="checkbox" checked />
+          <span class="slider"></span>
+        </label>
+      </div>
+    </section>
+
+    <!-- 置顶策略与外观设置 -->
+    <section class="card">
+      <div class="section-title">显示策略与外观</div>
+
+      <div class="setting-block">
+        <div class="row-title">窗口置顶模式</div>
+        <div class="segmented" id="pin-mode">
+          <button type="button" data-mode="desktop" class="active">全桌面置顶</button>
+          <button type="button" data-mode="antigravity">仅反重力前台</button>
+        </div>
+        <div class="row-desc">全桌面置顶时，切去浏览网页也能第一时间看到完成提醒（!）</div>
+      </div>
+
+      <div class="setting-block">
+        <div class="row-between">
+          <span class="row-title">桌宠缩放比例</span>
+          <span id="scale-value" class="value-tag">100%</span>
+        </div>
+        <input id="range-scale" type="range" min="0.65" max="1.6" step="0.05" value="1.0" />
+      </div>
+
+      <div class="row-between setting-row">
+        <div>
+          <div class="row-title">显示台词气泡</div>
+          <div class="row-desc">工作、完成、摸头时弹出可爱中文碎碎念</div>
+        </div>
+        <label class="switch">
+          <input id="toggle-bubbles" type="checkbox" checked />
+          <span class="slider"></span>
+        </label>
+      </div>
+
+      <div class="row-between setting-row">
+        <div>
+          <div class="row-title">显示头顶状态角标</div>
+          <div class="row-desc">任务完成感叹号（!）、思考（?）、打盹（Zzz）</div>
+        </div>
+        <label class="switch">
+          <input id="toggle-badge" type="checkbox" checked />
+          <span class="slider"></span>
+        </label>
+      </div>
+
+      <div class="row-between setting-row">
+        <div>
+          <div class="row-title">拖拽甩抛与重力弹跳</div>
+          <div class="row-desc">像 dsh-pet 一样抓起甩抛，遇屏幕边缘弹性回落至桌底</div>
+        </div>
+        <label class="switch">
+          <input id="toggle-physics" type="checkbox" checked />
+          <span class="slider"></span>
+        </label>
+      </div>
+
+      <div class="row-between setting-row">
+        <div>
+          <div class="row-title">桌底自由漫游</div>
+          <div class="row-desc">空闲时偶尔沿 Dock 上方左右散步、翻书或东张西望</div>
+        </div>
+        <label class="switch">
+          <input id="toggle-patrol" type="checkbox" checked />
+          <span class="slider"></span>
+        </label>
+      </div>
+
+      <div class="row-between setting-row">
+        <div>
+          <div class="row-title">专注勿扰模式</div>
+          <div class="row-desc">干活过程减少闲聊气泡，仅保留重要状态变化</div>
+        </div>
+        <label class="switch">
+          <input id="toggle-dnd" type="checkbox" />
+          <span class="slider"></span>
+        </label>
+      </div>
+
+      <div class="row-between setting-row">
+        <div>
+          <div class="row-title">空闲自动打盹</div>
+          <div class="row-desc">长时间无任务后进入 Zzz 小憩状态</div>
+        </div>
+        <select id="select-sleep" class="select-input">
+          <option value="60">1 分钟</option>
+          <option value="180" selected>3 分钟</option>
+          <option value="300">5 分钟</option>
+          <option value="600">10 分钟</option>
+        </select>
+      </div>
+    </section>
+
+    <!-- 互动与状态试玩 -->
+    <section class="card">
+      <div class="section-title">动作试玩与互动</div>
+      <div class="mood-grid" id="mood-grid">
+        <button type="button" data-mood="idle">✨ 待机</button>
+        <button type="button" data-mood="thinking">❓ 思考中</button>
+        <button type="button" data-mood="working">💻 写代码干活</button>
+        <button type="button" data-mood="reading">📖 翻书查资料</button>
+        <button type="button" data-mood="alert">❗ 完成提醒</button>
+        <button type="button" data-mood="error">💧 报错委屈</button>
+        <button type="button" data-mood="sleep">💤 空闲打盹</button>
+        <button type="button" data-mood="happy">♥ 摸头开心</button>
+        <button type="button" data-mood="drag">🐱 被拎起来</button>
+      </div>
+
+      <div class="action-row">
+        <button id="btn-pet" type="button" class="btn primary">♥ 隔空摸头</button>
+        <button id="btn-reset-pos" type="button" class="btn">↺ 位置归位</button>
+        <button id="btn-restart" type="button" class="btn">⟳ 重启悬浮窗</button>
+      </div>
+    </section>
+
+    <!-- 多视频随机动作素材库 -->
+    <section class="card">
+      <div class="row-between">
+        <div class="section-title">透明视频动作库（同状态多段随机）</div>
+        <button id="btn-rescan-media" type="button" class="mini-btn">↻ 刷新素材库</button>
+      </div>
+      <div id="video-library" class="video-library">
+        <div class="row-desc">暂未导入透明视频（当前使用 WebGL 柔性骨骼渲染）。将 Google Flow 绿幕视频放进 <code>raw_videos/&lt;状态&gt;/</code> 并运行 <code>node scripts/build-videos.mjs</code> 即可热加载多段随机动画。</div>
+      </div>
+    </section>
+
+    <footer class="panel-foot">
+      随 Antigravity 自动启停 · 单击摸头 / 拖拽移动 / 点击「!」快速回反重力
+    </footer>
+  </div>
+
+  <script src="/app.js"></script>
+</body>
+</html>

@@ -1,0 +1,17 @@
+# macOS / OS files
+.DS_Store
+._*
+Thumbs.db
+
+# Node
+node_modules/
+*.log
+
+# Compiled macOS native Swift binaries (auto-built by scripts/install.mjs & scripts/build-videos.mjs)
+plugin/sidecars/pet_host/bin/GeminiPetOverlay
+scripts/cutout
+scripts/video2alpha
+
+# Temporary files
+*.tmp
+.cache/

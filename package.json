@@ -1,0 +1,13 @@
+{
+  "name": "gemini-pet",
+  "version": "1.0.0",
+  "type": "module",
+  "description": "反重力专属全身 Q 版 Gemini 哈基米 macOS 桌面宠物原生插件",
+  "scripts": {
+    "build": "node scripts/install.mjs build",
+    "install-plugin": "node scripts/install.mjs install",
+    "status": "node scripts/install.mjs status",
+    "uninstall-plugin": "node scripts/install.mjs uninstall",
+    "dev:standalone": "node plugin/sidecars/pet_host/main.mjs --standalone"
+  }
+}

@@ -1,0 +1,6 @@
+{
+  "name": "gemini-pet-host-sidecar",
+  "version": "1.0.0",
+  "type": "module",
+  "description": "Antigravity native sidecar host for Gemini Hakimi Desktop Pet"
+}

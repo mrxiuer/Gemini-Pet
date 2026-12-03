@@ -1,0 +1,20 @@
+{
+  "idle": {
+    "breathe": 5,
+    "look_around": 2,
+    "stretch": 1.5,
+    "yawn": 1
+  },
+  "walk": {
+    "stroll": 3,
+    "float_walk": 2
+  },
+  "working": {
+    "typing": 3,
+    "coding_think": 2
+  },
+  "alert": {
+    "cheer": 2,
+    "beckon": 2
+  }
+}

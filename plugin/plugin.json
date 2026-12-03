@@ -1,0 +1,12 @@
+{
+  "name": "gemini-pet",
+  "displayName": "Gemini 哈基米桌宠",
+  "version": "1.0.0",
+  "description": "反重力专属全身 Q 版 Gemini 哈基米 macOS 桌面宠物：实时感知思考、写代码、查资料、任务完成提醒（感叹号）与报错状态，支持摸头、拎起拖拽等趣味互动，随反重力自动启停并在面板内提供独立显隐开关。",
+  "logo": "assets/logo.svg",
+  "suggestedPrompts": [
+    "打开哈基米桌宠控制面板",
+    "让桌宠切到思考状态预览一下",
+    "查看哈基米桌宠当前运行状态"
+  ]
+}
