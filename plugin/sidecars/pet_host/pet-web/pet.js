@@ -118,13 +118,13 @@ function waitForFirstPaintedFrame(videoEl, cb) {
   }
 }
 
-function playSpecificClip(url, moodKey, singleLoop = false) {
+function playSpecificClip(url, moodKey, singleLoop = false, onOneShotDone = null) {
   const seq = ++playSeq;
   const prevVid = activeVid;
   const next = standbyVid;
 
   // 如果当前正好就在循环播这一段，直接续播不重新加载（0 闪烁！）
-  if (isUsingVideo && prevVid.dataset.clipUrl === url && singleLoop) {
+  if (isUsingVideo && prevVid.dataset.clipUrl === url && singleLoop && !onOneShotDone) {
     prevVid.loop = true;
     prevVid.onended = null;
     prevVid.classList.toggle("flipped", currentFacing < 0);
@@ -143,7 +143,7 @@ function playSpecificClip(url, moodKey, singleLoop = false) {
   next.classList.remove("active", "underlay");
   next.classList.add("preloading");
   next.classList.toggle("flipped", currentFacing < 0);
-  next.loop = singleLoop;
+  next.loop = singleLoop && !onOneShotDone;
   next.dataset.clipUrl = url;
   next.src = url;
 
@@ -171,7 +171,12 @@ function playSpecificClip(url, moodKey, singleLoop = false) {
       });
     });
 
-    if (!singleLoop) {
+    if (typeof onOneShotDone === "function") {
+      next.onended = () => {
+        if (seq !== playSeq) return;
+        onOneShotDone();
+      };
+    } else if (!singleLoop) {
       next.onended = () => {
         if (seq !== playSeq) return;
         if (activeVideoMood === moodKey) showVideoClipFor(moodKey);
@@ -181,9 +186,10 @@ function playSpecificClip(url, moodKey, singleLoop = false) {
     }
   };
 
-  const onCanPlay = () => {
-    next.removeEventListener("canplay", onCanPlay);
-    if (seq !== playSeq) return;
+  let started = false;
+  const startPlay = () => {
+    if (started || seq !== playSeq) return;
+    started = true;
     const p = next.play();
     const afterPlay = () => {
       if (seq !== playSeq) return;
@@ -196,8 +202,9 @@ function playSpecificClip(url, moodKey, singleLoop = false) {
     }
   };
 
-  next.addEventListener("canplay", onCanPlay, { once: true });
+  next.addEventListener("canplay", startPlay, { once: true });
   next.load();
+  if (next.readyState >= 3) startPlay();
 }
 
 function showVideoClipFor(moodKey) {
@@ -482,7 +489,10 @@ function connectStream() {
       const data = JSON.parse(ev.data);
       if (data && data.url) {
         const moodKey = data.mood || currentState.mood || "idle";
-        playSpecificClip(data.url, moodKey, false);
+        // 点播只播一遍，播完自动切回当前真实状态（避免卡死在单段循环视频里）
+        playSpecificClip(data.url, moodKey, false, () => {
+          applyVisualMood(currentState.mood || "idle");
+        });
       }
     } catch {
       // ignore

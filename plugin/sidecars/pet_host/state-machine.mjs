@@ -435,8 +435,15 @@ export class PetStateMachine {
     }
 
     if (action === "drag-start") {
-      this._prevMoodBeforeDrag = this.state.mood === "drag" ? "idle" : this.state.mood;
+      // 仅保留需要恢复的持久状态（未读提醒 / 正在干活）；happy、sleep、drag、error 等瞬态一律回到 idle
+      const keepMoods = new Set(["alert", "working", "reading", "thinking"]);
+      const isPokeThinking = this.state.mood === "thinking" && this.state.statusDetail === "被主人戳了一下";
+      this._prevMoodBeforeDrag =
+        !this.state.manualPreview && keepMoods.has(this.state.mood) && !isPokeThinking
+          ? this.state.mood
+          : "idle";
       this._prevBadgeBeforeDrag = this.state.badge;
+      clearTimeout(this._returnTimer);
       this.setMood("drag", {
         badge: "",
         bubble: pick(STATE_BUBBLES.drag),
@@ -447,13 +454,21 @@ export class PetStateMachine {
     }
 
     if (action === "drag-end") {
-      const restoreMood = this._prevMoodBeforeDrag && this._prevMoodBeforeDrag !== "sleep" ? this._prevMoodBeforeDrag : "idle";
-      const restoreBadge = restoreMood === "alert" ? "!" : "";
+      const restoreMood = this._prevMoodBeforeDrag || "idle";
+      const restoreBadge =
+        restoreMood === "alert"
+          ? "!"
+          : restoreMood === "thinking"
+            ? "?"
+            : restoreMood === "working" || restoreMood === "reading"
+              ? "spark"
+              : "";
+      this._prevMoodBeforeDrag = null;
       this.setMood(restoreMood, {
         badge: restoreBadge,
         bubble: "安全着陆喵~ ✨",
         bubbleMs: 2200,
-        statusDetail: restoreMood === "alert" ? "任务已完成，等待查收！" : "已移动到新位置",
+        statusDetail: restoreMood === "alert" ? "任务已完成，等待查收！" : restoreMood === "idle" ? "等待任务中" : this.state.statusDetail,
       });
       return;
     }
@@ -517,8 +532,23 @@ export class PetStateMachine {
       this.emit("bubble-clear");
     }
 
-    // 防止异常卡在 working/thinking 超过 6 分钟未收到 Stop
+    // 防止瞬态 happy / drag 因任何异常滞留超过 12 秒
     const elapsedSec = (now - this.state.lastActivityAt) / 1000;
+    if (
+      !this.state.manualPreview &&
+      (this.state.mood === "happy" || this.state.mood === "drag") &&
+      elapsedSec > 12
+    ) {
+      this.setMood("idle", {
+        badge: "",
+        bubble: "",
+        unreadAlert: false,
+        statusDetail: "等待任务中",
+      });
+      return;
+    }
+
+    // 防止异常卡在 working/thinking 超过 6 分钟未收到 Stop
     if (
       !this.state.manualPreview &&
       (this.state.mood === "thinking" || this.state.mood === "working" || this.state.mood === "reading") &&
