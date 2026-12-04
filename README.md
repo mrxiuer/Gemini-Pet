@@ -2,7 +2,7 @@
 
 面向 **Google Antigravity 2.0（macOS）** 的专属全身 Q 版 **Gemini 哈基米** 透明悬浮桌面宠物。
 
-100% 基于 Antigravity 官方原生插件（`hooks.json` + `Sidecar`）与 macOS 原生 Swift 透明悬浮窗打造：**零前端注入、零客户端魔改、随反重力同生共死自动启停**，内置全状态 **16 段 24fps 硬件解码透明视频动画（HEVC-with-Alpha `.mov`）**、不重复加权随机动作池、真实拖拽甩抛重力弹跳与桌底自由漫游！
+100% 基于 Antigravity 官方原生插件（`hooks.json` + `Sidecar`）与 macOS 原生 Swift 透明悬浮窗打造：**零前端注入、零客户端魔改、随反重力同生共死自动启停**，内置全状态 **32 段 24fps 硬件解码透明视频动画（HEVC-with-Alpha `.mov`）**、不重复加权随机动作池（支持单视频独立倍速）、真实拖拽甩抛重力弹跳与桌底自由漫游！
 
 ---
 
@@ -15,15 +15,15 @@
 - **反重力内独立显示/隐藏开关 + 独立控制中心**：
   - 在反重力对话右侧辅助栏（`AUX_PANE`）打开 **「哈基米桌宠」** 面板，或在 **桌宠右键菜单 / macOS 顶部菜单栏四角星图标** 打开原生控制中心窗口；
   - 一键切换 **显示/隐藏桌宠**、**全桌面置顶 / 仅反重力前台显示**、缩放比例、气泡/角标开关、甩抛物理开关、桌底自由漫游、勿扰模式，并支持单独点播动作库里的任意一段动画。
-- **全状态 16 段透明视频动画 + 多视频随机权重池**（内置即用！）：
-  - `idle`（待机，4 段加权随机）：自然呼吸眨眼 `breathe`、东张西望打招呼 `look_around`、举手伸懒腰 `stretch`、打哈欠 `yawn`
+- **全状态 32 段透明视频动画 + 多视频随机权重池**（内置即用，支持单视频独立 `speed` 播放倍速！）：
+  - `idle`（待机，**13 段**加权随机）：自然呼吸 `breathe`、东张西望 `look_around`、悠闲哼歌 `hum_music`、举手伸懒腰 `stretch`、打哈欠 `yawn`、360° 转圈展示 `spin_showcase`、提裙屈膝礼 `curtsy_bow`、扑玩自己猫尾 `tail_play`、轻敲屏幕 `tap_screen`、召唤彩虹四角星 `star_magic`、大口吃发光 Token 饼干 `eat_token`、偷吃零食被抓包 `snack_caught`、照小镜子 `mirror_check`
   - `walk`（桌底漫游，2 段随机，向左走自动镜像翻转）：轻快小碎步 `stroll`、魔法漂浮小步 `float_walk`
-  - `working`（敲命令/写代码，2 段随机）：抱星辰电脑敲代码 `typing`、思考再敲 `coding_think`
+  - `working`（敲命令/写代码，**4 段**随机）：抱星辰电脑敲代码 `typing`、思考再敲 `coding_think`、喝咖啡续命 `sip_coffee`、羽毛笔星光记笔记 `take_notes`
   - `thinking`（模型思考中）：托腮歪头思考 `ponder` + 头顶 `?`
   - `reading`（读文件/查网页）：捧星辰魔法书翻页 `flip_book`
-  - `alert`（任务完成/待查收，2 段随机）：星光蹦跳欢呼 `cheer`、挥手招手 `beckon` + **头顶跳动感叹号 `!`**（点击 `!` 一键把反重力切回前台！）
-  - `error`（工具报错）：俏皮挠头耸肩 `oops_shrug`
-  - `happy`（摸头杀）：月牙笑眼蹭头 `purr_happy` + 爱心粒子 `♥`
+  - `alert`（任务完成/待查收，**3 段**随机）：星光蹦跳欢呼 `cheer`、挥手招手 `beckon`、元气敬礼 `salute_done` + **头顶跳动感叹号 `!`**（点击 `!` 一键把反重力切回前台！）
+  - `error`（工具报错，**2 段**随机）：俏皮挠头耸肩 `oops_shrug`、气鼓鼓跺小靴子 `tiny_stomp`
+  - `happy`（摸头杀，**4 段**随机）：月牙笑眼蹭头 `purr_happy`、害羞捂脸偷看 `shy_blush`、被挠痒咯咯笑 `giggle_tickle`、傲娇叉腰小哼 `tsundere_hmph` + 爱心粒子 `♥`
   - `sleep`（长时间空闲）：闭眼打盹 `cozy_nap` + 飘浮 `Zzz`
   - `drag`（抓起拖拽）：反重力零重力开心浮空 `float_drag`
 - **物理手感与互动**：
@@ -94,7 +94,7 @@ Gemini-Pet/
 │       ├── pet-web/                # 桌宠渲染层（双缓冲透明视频引擎 + WebGL 分区柔性骨骼回退）
 │       ├── ui/                     # 反重力原生辅助面板 & 独立控制中心界面
 │       ├── sprites/                # 7 套透明底全身 Q 版基准立绘（512×512 PNG）
-│       └── animations/             # 16 段硬件解码透明 .mov 动画与 playlist.json 权重表
+│       └── animations/             # 32 段硬件解码透明 .mov 动画与 playlist.json 权重/倍速表
 ├── green_frames/                   # 7 张 16:9 纯绿幕 (#00FF00) 居中参考底图（专供图生视频）
 ├── raw_sprites/                    # 原始高清全身立绘
 ├── raw_videos/                     # Google Flow 生成的原始绿幕 .mp4 源视频

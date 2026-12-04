@@ -1,20 +1,42 @@
 {
   "idle": {
-    "breathe": 5,
-    "look_around": 2,
-    "stretch": 1.5,
-    "yawn": 1
+    "breathe": 12,
+    "look_around": 4,
+    "hum_music": 3,
+    "stretch": 2.5,
+    "yawn": 2,
+    "spin_showcase": 2,
+    "curtsy_bow": 1.8,
+    "tail_play": 2,
+    "tap_screen": 1.8,
+    "star_magic": { "weight": 1.6, "speed": 0.88 },
+    "eat_token": { "weight": 1.6, "speed": 0.86 },
+    "snack_caught": { "weight": 1.4, "speed": 0.85 },
+    "mirror_check": { "weight": 1.4, "speed": 0.88 }
+  },
+  "happy": {
+    "purr_happy": 3,
+    "shy_blush": 2.5,
+    "giggle_tickle": 2.5,
+    "tsundere_hmph": 2
   },
   "walk": {
     "stroll": 3,
     "float_walk": 2
   },
   "working": {
-    "typing": 3,
-    "coding_think": 2
+    "typing": 4,
+    "coding_think": 2.5,
+    "sip_coffee": { "weight": 1.6, "speed": 0.88 },
+    "take_notes": 1.5
   },
   "alert": {
-    "cheer": 2,
-    "beckon": 2
+    "cheer": 2.5,
+    "beckon": 2,
+    "salute_done": 2.5
+  },
+  "error": {
+    "oops_shrug": 2,
+    "tiny_stomp": 2.5
   }
 }

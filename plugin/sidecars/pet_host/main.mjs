@@ -101,13 +101,17 @@ function scanVideoManifest() {
         const moodWeights = (weightsCfg[mood] && typeof weightsCfg[mood] === "object") ? weightsCfg[mood] : {};
         const list = files.map((f) => {
           const base = path.basename(f, path.extname(f));
-          const rawW = Number(moodWeights[f] ?? moodWeights[base] ?? 1);
+          const entry = moodWeights[f] ?? moodWeights[base];
+          const rawW = Number(typeof entry === "object" && entry !== null ? entry.weight : (entry ?? 1));
+          const rawS = Number(typeof entry === "object" && entry !== null ? entry.speed : 1);
           const weight = Number.isFinite(rawW) && rawW > 0 ? rawW : 1;
+          const speed = Number.isFinite(rawS) && rawS >= 0.5 && rawS <= 1.5 ? rawS : 1;
           return {
             name: base,
             file: f,
             mood,
             weight,
+            speed,
             url: `/animations/${encodeURIComponent(mood)}/${encodeURIComponent(f)}`,
           };
         });

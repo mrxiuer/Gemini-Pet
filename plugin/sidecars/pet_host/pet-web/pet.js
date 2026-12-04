@@ -118,14 +118,16 @@ function waitForFirstPaintedFrame(videoEl, cb) {
   }
 }
 
-function playSpecificClip(url, moodKey, singleLoop = false, onOneShotDone = null) {
+function playSpecificClip(url, moodKey, singleLoop = false, onOneShotDone = null, playbackRate = 1.0) {
   const seq = ++playSeq;
   const prevVid = activeVid;
   const next = standbyVid;
+  const rate = Number.isFinite(playbackRate) && playbackRate >= 0.5 && playbackRate <= 1.5 ? playbackRate : 1.0;
 
   // 如果当前正好就在循环播这一段，直接续播不重新加载（0 闪烁！）
   if (isUsingVideo && prevVid.dataset.clipUrl === url && singleLoop && !onOneShotDone) {
     prevVid.loop = true;
+    prevVid.playbackRate = rate;
     prevVid.onended = null;
     prevVid.classList.toggle("flipped", currentFacing < 0);
     if (prevVid.paused) prevVid.play().catch(() => {});
@@ -144,6 +146,8 @@ function playSpecificClip(url, moodKey, singleLoop = false, onOneShotDone = null
   next.classList.add("preloading");
   next.classList.toggle("flipped", currentFacing < 0);
   next.loop = singleLoop && !onOneShotDone;
+  next.defaultPlaybackRate = rate;
+  next.playbackRate = rate;
   next.dataset.clipUrl = url;
   next.src = url;
 
@@ -229,7 +233,7 @@ function showVideoClipFor(moodKey) {
   if (!chosen) return false;
   // walk 与 drag 在单次漫游/拖拽期间稳定循环同一段，下次触发再随机换段
   const shouldLoopSingle = urls.length === 1 || moodKey === "walk" || moodKey === "drag";
-  playSpecificClip(chosen.url, moodKey, shouldLoopSingle);
+  playSpecificClip(chosen.url, moodKey, shouldLoopSingle, null, chosen.speed || 1.0);
   return true;
 }
 

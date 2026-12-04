@@ -409,11 +409,11 @@ export class PetStateMachine {
       this.setMood("happy", {
         badge: "heart",
         bubble: pick(STATE_BUBBLES.happy),
-        bubbleMs: 3200,
+        bubbleMs: 4150,
         unreadAlert: false,
         statusDetail: wasAlert ? "已查收提醒 · 被摸头中" : `开心被摸头（累计 ${this.state.petCount} 次）`,
       });
-      this._scheduleReturnToIdle(3200);
+      this._scheduleReturnToIdle(4150);
       return;
     }
 
