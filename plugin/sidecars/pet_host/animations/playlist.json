@@ -12,7 +12,8 @@
     "star_magic": { "weight": 1.6, "speed": 0.88 },
     "eat_token": { "weight": 1.6, "speed": 0.86 },
     "snack_caught": { "weight": 1.4, "speed": 0.85 },
-    "mirror_check": { "weight": 1.4, "speed": 0.88 }
+    "mirror_check": { "weight": 1.4, "speed": 0.88 },
+    "side_eye_judge": 2.2
   },
   "happy": {
     "purr_happy": 3,
@@ -28,7 +29,16 @@
     "typing": 4,
     "coding_think": 2.5,
     "sip_coffee": { "weight": 1.6, "speed": 0.88 },
-    "take_notes": 1.5
+    "take_notes": 1.5,
+    "pretend_work": 2.5
+  },
+  "thinking": {
+    "ponder": 3,
+    "brain_overload": 2.5
+  },
+  "reading": {
+    "flip_book": 3,
+    "deadpan_book": 3.5
   },
   "alert": {
     "cheer": 2.5,
@@ -37,6 +47,11 @@
   },
   "error": {
     "oops_shrug": 2,
-    "tiny_stomp": 2.5
+    "tiny_stomp": 2.2,
+    "flat_lie": 2.8
+  },
+  "sleep": {
+    "cozy_nap": 3,
+    "flat_lie": 2.5
   }
 }

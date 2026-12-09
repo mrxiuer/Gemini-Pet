@@ -5,11 +5,14 @@ import UniformTypeIdentifiers
 
 // Composites transparent 512x512 sprites onto pure #00FF00 16:9 (1280x720) green-screen frames
 // ready for direct upload into Google Flow (Start Frame + End Frame seamless loops!).
-// Center-square framing automatically keeps the character far away from any corner watermark.
+// Usage:
+//   swift make-green-frames.swift                          # default 7 core sprites
+//   swift make-green-frames.swift <src.png> <dst.png>      # single custom sprite
 
-func makeGreenFrame(srcPath: String, dstPath: String, width: Int = 1280, height: Int = 720) -> Bool {
+func makeGreenFrame(srcPath: String, dstPath: String, width: Int = 1280, height: Int = 720, bottomRatio: Double = 0.05, sizeRatio: Double = 0.90) -> Bool {
     guard let src = CGImageSourceCreateWithURL(URL(fileURLWithPath: srcPath) as CFURL, nil),
           let img = CGImageSourceCreateImageAtIndex(src, 0, nil) else {
+        fputs("[green_frames] Failed to load \(srcPath)\n", stderr)
         return false
     }
     let cs = CGColorSpaceCreateDeviceRGB()
@@ -29,9 +32,9 @@ func makeGreenFrame(srcPath: String, dstPath: String, width: Int = 1280, height:
 
     // Draw sprite centered inside the 720x720 center square with safe top/bottom headroom
     ctx.interpolationQuality = .high
-    let side = Double(height) * 0.90 // 648x648 inside 720px height -> plenty of space for arms/jumps
+    let side = Double(height) * sizeRatio
     let drawX = (Double(width) - side) / 2.0
-    let drawY = Double(height) * 0.05 // feet sit at ~10% from bottom (90% from top)
+    let drawY = Double(height) * bottomRatio
     ctx.draw(img, in: CGRect(x: drawX, y: drawY, width: side, height: side))
 
     guard let outImg = ctx.makeImage(),
@@ -42,14 +45,25 @@ func makeGreenFrame(srcPath: String, dstPath: String, width: Int = 1280, height:
     return CGImageDestinationFinalize(dest)
 }
 
-let spritesDir = "/Users/chenchuanfeng/Project/Gemini-Pet/plugin/sidecars/pet_host/sprites"
-let outDir = "/Users/chenchuanfeng/Project/Gemini-Pet/green_frames"
-try? FileManager.default.createDirectory(atPath: outDir, withIntermediateDirectories: true)
-
-for name in ["idle", "thinking", "working", "reading", "alert", "error", "happy"] {
-    let src = "\(spritesDir)/\(name).png"
-    let dst = "\(outDir)/\(name)_green.png"
+let args = CommandLine.arguments
+if args.count >= 3 {
+    let src = args[1]
+    let dst = args[2]
     if makeGreenFrame(srcPath: src, dstPath: dst) {
         print("[green_frames] generated \(dst)")
+    } else {
+        exit(1)
+    }
+} else {
+    let spritesDir = "/Users/chenchuanfeng/Project/Gemini-Pet/plugin/sidecars/pet_host/sprites"
+    let outDir = "/Users/chenchuanfeng/Project/Gemini-Pet/green_frames"
+    try? FileManager.default.createDirectory(atPath: outDir, withIntermediateDirectories: true)
+
+    for name in ["idle", "thinking", "working", "reading", "alert", "error", "happy"] {
+        let src = "\(spritesDir)/\(name).png"
+        let dst = "\(outDir)/\(name)_green.png"
+        if makeGreenFrame(srcPath: src, dstPath: dst) {
+            print("[green_frames] generated \(dst)")
+        }
     }
 }
