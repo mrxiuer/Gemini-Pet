@@ -36,10 +36,6 @@
     "ponder": 3,
     "brain_overload": 2.5
   },
-  "reading": {
-    "flip_book": 3,
-    "deadpan_book": 3.5
-  },
   "alert": {
     "cheer": 2.5,
     "beckon": 2,
@@ -49,9 +45,5 @@
     "oops_shrug": 2,
     "tiny_stomp": 2.2,
     "flat_lie": 2.8
-  },
-  "sleep": {
-    "cozy_nap": 3,
-    "flat_lie": 2.5
   }
 }
