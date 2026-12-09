@@ -525,7 +525,7 @@ launchOverlay();
 
 // Auto-retire on disk update so Antigravity respawns fresh code cleanly
 if (!isStandalone) {
-  const watchedFiles = ["main.mjs", "state-machine.mjs", "bin/GeminiPetOverlay"].map((f) => path.join(__dirname, f));
+  const watchedFiles = ["main.mjs", "state-machine.mjs", "pet-web/pet.js", "bin/GeminiPetOverlay"].map((f) => path.join(__dirname, f));
   const readSig = () =>
     watchedFiles
       .map((p) => {

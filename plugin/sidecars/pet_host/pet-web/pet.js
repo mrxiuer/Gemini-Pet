@@ -389,26 +389,29 @@ function scheduleAutonomy() {
     }
 
     const hasWalkVideo = Boolean(videoManifest.walk && videoManifest.walk.length > 0);
+    const idleClipCount = videoManifest.idle ? videoManifest.idle.length : 0;
     const r = Math.random();
-    if (currentSettings.enableAutoPatrol && hasWalkVideo && r < 0.52) {
-      // Only stroll across screen when a genuine walking animation clip is loaded!
+    if (currentSettings.enableAutoPatrol && hasWalkVideo && r < 0.55) {
+      // Only stroll across screen when auto-patrol is enabled and a walking clip is loaded
       startManualWalk();
-    } else if (r < 0.65) {
-      // Casually browse her starry book for a few seconds
-      localOverrideMood = "reading";
-      applyVisualMood("reading");
-      localOverrideTimer = setTimeout(() => {
-        localOverrideMood = "";
-        if (currentState.mood === "idle") applyVisualMood("idle");
-      }, 6500);
-    } else {
-      // Curious ponder glance
-      localOverrideMood = "thinking";
-      applyVisualMood("thinking");
-      localOverrideTimer = setTimeout(() => {
-        localOverrideMood = "";
-        if (currentState.mood === "idle") applyVisualMood("idle");
-      }, 4500);
+    } else if (idleClipCount < 2) {
+      // 仅在无多段待机透明视频（纯静态立绘回退模式）时，才借用 reading / thinking 增加活跃感；
+      // 拥有多段真实 idle 透明视频时，由 idle 动作池自身无缝轮播，不越权抢占 reading / thinking！
+      if (r < 0.55) {
+        localOverrideMood = "reading";
+        applyVisualMood("reading");
+        localOverrideTimer = setTimeout(() => {
+          localOverrideMood = "";
+          if (currentState.mood === "idle") applyVisualMood("idle");
+        }, 6000);
+      } else {
+        localOverrideMood = "thinking";
+        applyVisualMood("thinking");
+        localOverrideTimer = setTimeout(() => {
+          localOverrideMood = "";
+          if (currentState.mood === "idle") applyVisualMood("idle");
+        }, 4500);
+      }
     }
   }, nextDelay);
 }
