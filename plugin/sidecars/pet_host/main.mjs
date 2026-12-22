@@ -177,8 +177,34 @@ function readJsonBody(req) {
   });
 }
 
+function pipeStaticStream(stream, res) {
+  stream.on("error", (err) => {
+    console.error("[pet_host] static stream error:", err);
+    if (!res.headersSent) {
+      res.writeHead(500);
+      res.end("Internal Server Error");
+    } else if (!res.destroyed) {
+      res.destroy();
+    }
+  });
+  stream.pipe(res);
+}
+
 function serveStaticFile(req, res, baseDir, relPath) {
-  const safeRel = path.normalize(decodeURIComponent(relPath)).replace(/^(\.\.(\/|\\|$))+/, "");
+  let decodedPath;
+  try {
+    decodedPath = decodeURIComponent(relPath);
+  } catch {
+    res.writeHead(400);
+    res.end("Bad Request");
+    return;
+  }
+  if (decodedPath.includes("\0")) {
+    res.writeHead(400);
+    res.end("Bad Request");
+    return;
+  }
+  const safeRel = path.normalize(decodedPath).replace(/^(\.\.(\/|\\|$))+/, "");
   const fullPath = path.join(baseDir, safeRel);
   if (!fullPath.startsWith(baseDir) || !fs.existsSync(fullPath)) {
     res.writeHead(404);
@@ -208,7 +234,7 @@ function serveStaticFile(req, res, baseDir, relPath) {
         "Content-Length": chunkSize,
         "Content-Type": contentType,
       });
-      fs.createReadStream(fullPath, { start, end }).pipe(res);
+      pipeStaticStream(fs.createReadStream(fullPath, { start, end }), res);
       return;
     }
   }
@@ -219,7 +245,7 @@ function serveStaticFile(req, res, baseDir, relPath) {
     "Accept-Ranges": "bytes",
     "Cache-Control": ext === ".png" || ext === ".mov" || ext === ".webm" ? "public, max-age=3600" : "no-cache",
   });
-  fs.createReadStream(fullPath).pipe(res);
+  pipeStaticStream(fs.createReadStream(fullPath), res);
 }
 
 function checkBridgeToken(req, url) {
@@ -246,7 +272,15 @@ function buildPanelSnapshot() {
 }
 
 const bridgeServer = http.createServer(async (req, res) => {
-  const url = new URL(req.url || "/", "http://127.0.0.1");
+  try {
+    let url;
+    try {
+      url = new URL(req.url || "/", "http://127.0.0.1");
+    } catch {
+      res.writeHead(400);
+      res.end("Bad Request");
+      return;
+    }
 
   // Pet overlay static assets
   if (req.method === "GET" && (url.pathname === "/pet" || url.pathname === "/pet/")) {
@@ -389,6 +423,15 @@ const bridgeServer = http.createServer(async (req, res) => {
 
   res.writeHead(404);
   res.end("Not found");
+  } catch (err) {
+    console.error("[pet_host] bridgeServer request error:", err);
+    if (!res.headersSent) {
+      res.writeHead(500);
+      res.end("Internal Server Error");
+    } else if (!res.writableEnded) {
+      res.end();
+    }
+  }
 });
 
 function writeBridgeFile(port) {
