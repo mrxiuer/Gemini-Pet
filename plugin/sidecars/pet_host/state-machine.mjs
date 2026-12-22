@@ -156,9 +156,18 @@ export class PetStateMachine {
     clearInterval(this._idleTimer);
   }
 
+  ensureDataDir() {
+    fs.mkdirSync(DATA_DIR, { recursive: true, mode: 0o700 });
+    try {
+      fs.chmodSync(DATA_DIR, 0o700);
+    } catch {
+      // ignore chmod failure on non-POSIX or restricted filesystems
+    }
+  }
+
   loadSettings() {
     try {
-      fs.mkdirSync(DATA_DIR, { recursive: true });
+      this.ensureDataDir();
       if (fs.existsSync(SETTINGS_FILE)) {
         const parsed = JSON.parse(fs.readFileSync(SETTINGS_FILE, "utf8"));
         return { ...DEFAULT_SETTINGS, ...parsed };
@@ -171,9 +180,9 @@ export class PetStateMachine {
 
   saveSettings() {
     try {
-      fs.mkdirSync(DATA_DIR, { recursive: true });
+      this.ensureDataDir();
       const tmp = `${SETTINGS_FILE}.${process.pid}.tmp`;
-      fs.writeFileSync(tmp, JSON.stringify(this.settings, null, 2), "utf8");
+      fs.writeFileSync(tmp, JSON.stringify(this.settings, null, 2), { encoding: "utf8", mode: 0o600 });
       fs.renameSync(tmp, SETTINGS_FILE);
     } catch {
       // ignore write failure

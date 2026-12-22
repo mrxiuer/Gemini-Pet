@@ -393,7 +393,12 @@ const bridgeServer = http.createServer(async (req, res) => {
 
 function writeBridgeFile(port) {
   try {
-    fs.mkdirSync(DATA_DIR, { recursive: true });
+    fs.mkdirSync(DATA_DIR, { recursive: true, mode: 0o700 });
+    try {
+      fs.chmodSync(DATA_DIR, 0o700);
+    } catch {
+      // ignore chmod failure on non-POSIX or restricted filesystems
+    }
     const tmp = `${BRIDGE_FILE}.${process.pid}.tmp`;
     fs.writeFileSync(
       tmp,
