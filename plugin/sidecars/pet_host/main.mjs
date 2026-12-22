@@ -126,6 +126,17 @@ function scanVideoManifest() {
   return { manifest, clipsByMood, totalClips };
 }
 
+function resolveAllowedClip(url) {
+  if (typeof url !== "string" || !url.startsWith("/animations/")) return null;
+  const { clipsByMood } = scanVideoManifest();
+  for (const clips of Object.values(clipsByMood)) {
+    for (const clip of clips) {
+      if (clip.url === url) return clip;
+    }
+  }
+  return null;
+}
+
 function broadcastSSE(eventName, payload) {
   const frame = `event: ${eventName}\ndata: ${JSON.stringify(payload)}\n\n`;
   for (const res of sseClients) {
@@ -317,9 +328,13 @@ const bridgeServer = http.createServer(async (req, res) => {
 
   if (req.method === "POST" && url.pathname === "/api/play-clip") {
     const data = await readJsonBody(req);
-    if (data && data.url) {
-      broadcastSSE("play-clip", { mood: data.mood || "", url: data.url, name: data.name || "" });
+    const clip = resolveAllowedClip(data?.url);
+    if (!clip) {
+      res.writeHead(400, { "Content-Type": "application/json" });
+      res.end(JSON.stringify({ ok: false, error: "invalid_clip_url" }));
+      return;
     }
+    broadcastSSE("play-clip", { mood: clip.mood, url: clip.url, name: clip.name });
     res.writeHead(200, { "Content-Type": "application/json" });
     res.end(JSON.stringify({ ok: true }));
     return;
@@ -617,9 +632,11 @@ if (!isStandalone) {
   app.api(
     "/api/play-clip",
     (data) => {
-      if (data && data.url) {
-        broadcastSSE("play-clip", { mood: data.mood || "", url: data.url, name: data.name || "" });
+      const clip = resolveAllowedClip(data?.url);
+      if (!clip) {
+        return { ok: false, error: "invalid_clip_url" };
       }
+      broadcastSSE("play-clip", { mood: clip.mood, url: clip.url, name: clip.name });
       return { ok: true };
     },
     "POST"
