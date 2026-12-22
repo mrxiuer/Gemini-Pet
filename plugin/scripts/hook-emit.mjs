@@ -119,9 +119,14 @@ async function main() {
   // 兜底写入本地最新事件快照，便于 Sidecar 刚启动时立即同步
   if (!delivered) {
     try {
-      fs.mkdirSync(DATA_DIR, { recursive: true });
+      fs.mkdirSync(DATA_DIR, { recursive: true, mode: 0o700 });
+      try {
+        fs.chmodSync(DATA_DIR, 0o700);
+      } catch {
+        // 忽略非 POSIX 或受限文件系统上的 chmod 错误
+      }
       const tmp = `${LATEST_EVENT_FILE}.${process.pid}.tmp`;
-      fs.writeFileSync(tmp, JSON.stringify(payload), "utf8");
+      fs.writeFileSync(tmp, JSON.stringify(payload), { encoding: "utf8", mode: 0o600 });
       fs.renameSync(tmp, LATEST_EVENT_FILE);
     } catch {
       // 忽略磁盘错误

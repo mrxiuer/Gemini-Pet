@@ -8,6 +8,7 @@
     "install-plugin": "node scripts/install.mjs install",
     "status": "node scripts/install.mjs status",
     "uninstall-plugin": "node scripts/install.mjs uninstall",
-    "dev:standalone": "node plugin/sidecars/pet_host/main.mjs --standalone"
+    "dev:standalone": "node plugin/sidecars/pet_host/main.mjs --standalone",
+    "test": "node --test test/*.test.mjs"
   }
 }

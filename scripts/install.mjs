@@ -31,7 +31,12 @@ function buildNative() {
 function installPlugin() {
   buildNative();
   fs.mkdirSync(PLUGINS_DIR, { recursive: true });
-  fs.mkdirSync(DATA_DIR, { recursive: true });
+  fs.mkdirSync(DATA_DIR, { recursive: true, mode: 0o700 });
+  try {
+    fs.chmodSync(DATA_DIR, 0o700);
+  } catch {
+    // ignore chmod failure on non-POSIX or restricted filesystems
+  }
 
   // Remove old symlink or directory safely
   try {
@@ -65,6 +70,15 @@ function uninstallPlugin() {
   }
 }
 
+function redactBridgeInfo(bridge) {
+  if (!bridge || typeof bridge !== "object") return bridge;
+  const redacted = { ...bridge };
+  if (Object.prototype.hasOwnProperty.call(redacted, "token")) {
+    redacted.token = redacted.token ? "[REDACTED]" : "";
+  }
+  return redacted;
+}
+
 function showStatus() {
   const installed = fs.existsSync(PLUGIN_DEST);
   const binExists = fs.existsSync(OVERLAY_BIN);
@@ -72,7 +86,7 @@ function showStatus() {
   let bridge = null;
   if (fs.existsSync(bridgeFile)) {
     try {
-      bridge = JSON.parse(fs.readFileSync(bridgeFile, "utf8"));
+      bridge = redactBridgeInfo(JSON.parse(fs.readFileSync(bridgeFile, "utf8")));
     } catch {
       bridge = null;
     }

@@ -11,6 +11,11 @@ import fs from "node:fs";
 import http from "node:http";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import {
+  buildOverlayArgs,
+  buildOverlayStdinPayload,
+  formatStandaloneBanner,
+} from "./overlay-launch.mjs";
 import { DATA_DIR, PetStateMachine } from "./state-machine.mjs";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -126,6 +131,17 @@ function scanVideoManifest() {
   return { manifest, clipsByMood, totalClips };
 }
 
+function resolveAllowedClip(url) {
+  if (typeof url !== "string" || !url.startsWith("/animations/")) return null;
+  const { clipsByMood } = scanVideoManifest();
+  for (const clips of Object.values(clipsByMood)) {
+    for (const clip of clips) {
+      if (clip.url === url) return clip;
+    }
+  }
+  return null;
+}
+
 function broadcastSSE(eventName, payload) {
   const frame = `event: ${eventName}\ndata: ${JSON.stringify(payload)}\n\n`;
   for (const res of sseClients) {
@@ -159,28 +175,113 @@ function consumeFallbackEvent() {
 
 let bridgePort = 0;
 
+const MAX_JSON_BODY_BYTES = 65536;
+
+class HttpError extends Error {
+  constructor(status, code) {
+    super(code);
+    this.status = status;
+    this.code = code;
+  }
+}
+
+function isPlainObject(value) {
+  return value !== null && typeof value === "object" && !Array.isArray(value);
+}
+
 function readJsonBody(req) {
-  return new Promise((resolve) => {
-    let body = "";
-    req.on("data", (c) => {
-      body += c;
-      if (body.length > 65536) req.destroy();
-    });
-    req.on("end", () => {
-      try {
-        resolve(body ? JSON.parse(body) : {});
-      } catch {
-        resolve({});
+  return new Promise((resolve, reject) => {
+    const chunks = [];
+    let totalBytes = 0;
+    let settled = false;
+
+    const finish = (fn, value) => {
+      if (settled) return;
+      settled = true;
+      fn(value);
+    };
+
+    const contentLength = Number(req.headers["content-length"]);
+    if (Number.isFinite(contentLength) && contentLength > MAX_JSON_BODY_BYTES) {
+      req.pause();
+      finish(reject, new HttpError(413, "payload_too_large"));
+      return;
+    }
+
+    req.on("data", (chunk) => {
+      if (settled) return;
+      const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(String(chunk), "utf8");
+      totalBytes += Buffer.byteLength(buf);
+      if (totalBytes > MAX_JSON_BODY_BYTES) {
+        req.pause();
+        finish(reject, new HttpError(413, "payload_too_large"));
+        return;
       }
+      chunks.push(buf);
     });
-    req.on("error", () => resolve({}));
+
+    req.on("end", () => {
+      if (settled) return;
+      const raw = Buffer.concat(chunks, totalBytes).toString("utf8").trim();
+      if (!raw) {
+        finish(resolve, {});
+        return;
+      }
+      let parsed;
+      try {
+        parsed = JSON.parse(raw);
+      } catch {
+        finish(reject, new HttpError(400, "invalid_json"));
+        return;
+      }
+      if (!isPlainObject(parsed)) {
+        finish(reject, new HttpError(400, "invalid_json"));
+        return;
+      }
+      finish(resolve, parsed);
+    });
+
+    req.on("error", () => {
+      finish(reject, new HttpError(400, "invalid_json"));
+    });
+
+    req.on("close", () => {
+      finish(reject, new HttpError(400, "request_aborted"));
+    });
   });
 }
 
+function pipeStaticStream(stream, res) {
+  stream.on("error", (err) => {
+    console.error("[pet_host] static stream error:", err);
+    if (!res.headersSent) {
+      res.writeHead(500);
+      res.end("Internal Server Error");
+    } else if (!res.destroyed) {
+      res.destroy();
+    }
+  });
+  stream.pipe(res);
+}
+
 function serveStaticFile(req, res, baseDir, relPath) {
-  const safeRel = path.normalize(decodeURIComponent(relPath)).replace(/^(\.\.(\/|\\|$))+/, "");
-  const fullPath = path.join(baseDir, safeRel);
-  if (!fullPath.startsWith(baseDir) || !fs.existsSync(fullPath)) {
+  let decodedPath;
+  try {
+    decodedPath = decodeURIComponent(relPath);
+  } catch {
+    res.writeHead(400);
+    res.end("Bad Request");
+    return;
+  }
+  if (decodedPath.includes("\0")) {
+    res.writeHead(400);
+    res.end("Bad Request");
+    return;
+  }
+  const safeRel = path.normalize(decodedPath).replace(/^(\.\.(\/|\\|$))+/, "");
+  const resolvedBase = path.resolve(baseDir);
+  const fullPath = path.resolve(resolvedBase, safeRel);
+  if ((fullPath !== resolvedBase && !fullPath.startsWith(resolvedBase + path.sep)) || !fs.existsSync(fullPath)) {
     res.writeHead(404);
     res.end("Not found");
     return;
@@ -197,10 +298,41 @@ function serveStaticFile(req, res, baseDir, relPath) {
   // 支持视频 Byte-Range 请求（macOS WKWebView 播放 .mov 必须支持 Range！）
   const range = req.headers.range;
   if (range && (ext === ".mov" || ext === ".webm" || ext === ".mp4")) {
-    const m = /^bytes=(\d*)-(\d*)$/.exec(range);
+    const m = /^bytes=(\d*)-(\d*)$/.exec(String(range).trim());
     if (m) {
-      const start = m[1] ? parseInt(m[1], 10) : 0;
-      const end = m[2] ? Math.min(st.size - 1, parseInt(m[2], 10)) : st.size - 1;
+      const send416 = () => {
+        res.writeHead(416, {
+          "Content-Range": `bytes */${st.size}`,
+          "Accept-Ranges": "bytes",
+        });
+        res.end();
+      };
+
+      if (st.size === 0 || (!m[1] && !m[2])) {
+        send416();
+        return;
+      }
+
+      let start;
+      let end;
+      if (!m[1]) {
+        const suffixLength = Number.parseInt(m[2], 10);
+        if (Number.isNaN(suffixLength) || suffixLength <= 0) {
+          send416();
+          return;
+        }
+        start = Math.max(0, st.size - suffixLength);
+        end = st.size - 1;
+      } else {
+        start = Number.parseInt(m[1], 10);
+        end = m[2] ? Math.min(st.size - 1, Number.parseInt(m[2], 10)) : st.size - 1;
+      }
+
+      if (Number.isNaN(start) || Number.isNaN(end) || start < 0 || start >= st.size || start > end) {
+        send416();
+        return;
+      }
+
       const chunkSize = end - start + 1;
       res.writeHead(206, {
         "Content-Range": `bytes ${start}-${end}/${st.size}`,
@@ -208,7 +340,7 @@ function serveStaticFile(req, res, baseDir, relPath) {
         "Content-Length": chunkSize,
         "Content-Type": contentType,
       });
-      fs.createReadStream(fullPath, { start, end }).pipe(res);
+      pipeStaticStream(fs.createReadStream(fullPath, { start, end }), res);
       return;
     }
   }
@@ -219,7 +351,7 @@ function serveStaticFile(req, res, baseDir, relPath) {
     "Accept-Ranges": "bytes",
     "Cache-Control": ext === ".png" || ext === ".mov" || ext === ".webm" ? "public, max-age=3600" : "no-cache",
   });
-  fs.createReadStream(fullPath).pipe(res);
+  pipeStaticStream(fs.createReadStream(fullPath), res);
 }
 
 function checkBridgeToken(req, url) {
@@ -245,155 +377,230 @@ function buildPanelSnapshot() {
   };
 }
 
-const bridgeServer = http.createServer(async (req, res) => {
-  const url = new URL(req.url || "/", "http://127.0.0.1");
+function isAllowedBridgeRequest(req) {
+  const port = bridgePort || bridgeServer.address()?.port || 0;
+  if (!port) return false;
 
-  // Pet overlay static assets
-  if (req.method === "GET" && (url.pathname === "/pet" || url.pathname === "/pet/")) {
-    serveStaticFile(req, res, PET_WEB_DIR, "index.html");
-    return;
+  const rawHost = req.headers.host;
+  if (typeof rawHost !== "string") return false;
+  const host = rawHost.toLowerCase();
+  if (host !== `127.0.0.1:${port}` && host !== `localhost:${port}` && host !== `[::1]:${port}`) {
+    return false;
   }
-  if (req.method === "GET" && url.pathname.startsWith("/pet/")) {
-    serveStaticFile(req, res, PET_WEB_DIR, url.pathname.slice("/pet/".length));
-    return;
+
+  const rawOrigin = req.headers.origin;
+  if (rawOrigin !== undefined) {
+    if (typeof rawOrigin !== "string") return false;
+    const origin = rawOrigin.toLowerCase();
+    if (
+      origin !== `http://127.0.0.1:${port}` &&
+      origin !== `http://localhost:${port}` &&
+      origin !== `http://[::1]:${port}`
+    ) {
+      return false;
+    }
   }
-  if (req.method === "GET" && url.pathname.startsWith("/sprites/")) {
-    const buf = resolveSpriteBuf(url.pathname.slice("/sprites/".length));
-    if (!buf) {
-      res.writeHead(404);
-      res.end("Not found");
+
+  return true;
+}
+
+const bridgeServer = http.createServer(async (req, res) => {
+  try {
+    if (!isAllowedBridgeRequest(req)) {
+      res.writeHead(403, { "Content-Type": "application/json" });
+      res.end(JSON.stringify({ error: "forbidden" }));
       return;
     }
-    res.writeHead(200, { "Content-Type": "image/png", "Cache-Control": "public, max-age=3600" });
-    res.end(buf);
-    return;
-  }
-  if (req.method === "GET" && url.pathname.startsWith("/animations/")) {
-    serveStaticFile(req, res, ANIMATIONS_DIR, url.pathname.slice("/animations/".length));
-    return;
-  }
 
-  // Native Control Center Window routes (loopback only)
-  if (req.method === "GET" && (url.pathname === "/panel" || url.pathname === "/panel/")) {
-    serveStaticFile(req, res, UI_DIR, "index.html");
-    return;
-  }
-  if (req.method === "GET" && (url.pathname === "/styles.css" || url.pathname === "/app.js")) {
-    serveStaticFile(req, res, UI_DIR, url.pathname.slice(1));
-    return;
-  }
-  if (req.method === "GET" && url.pathname === "/preload.js") {
-    res.writeHead(200, { "Content-Type": "application/javascript; charset=utf-8" });
-    res.end("/* native control window noop preload */");
-    return;
-  }
-
-  // Authenticated APIs
-  if (!checkBridgeToken(req, url)) {
-    res.writeHead(401, { "Content-Type": "application/json" });
-    res.end(JSON.stringify({ error: "unauthorized" }));
-    return;
-  }
-
-  if (req.method === "GET" && (url.pathname === "/api/snapshot" || url.pathname === "/api/status")) {
-    res.writeHead(200, { "Content-Type": "application/json; charset=utf-8" });
-    res.end(JSON.stringify(buildPanelSnapshot()));
-    return;
-  }
-
-  if (req.method === "GET" && url.pathname === "/api/media-manifest") {
-    res.writeHead(200, { "Content-Type": "application/json; charset=utf-8" });
-    res.end(JSON.stringify(scanVideoManifest()));
-    return;
-  }
-
-  if (req.method === "POST" && url.pathname === "/api/rescan-media") {
-    const media = scanVideoManifest();
-    broadcastSSE("media", media);
-    res.writeHead(200, { "Content-Type": "application/json; charset=utf-8" });
-    res.end(JSON.stringify({ ok: true, ...media }));
-    return;
-  }
-
-  if (req.method === "POST" && url.pathname === "/api/play-clip") {
-    const data = await readJsonBody(req);
-    if (data && data.url) {
-      broadcastSSE("play-clip", { mood: data.mood || "", url: data.url, name: data.name || "" });
+    let url;
+    try {
+      url = new URL(req.url || "/", "http://127.0.0.1");
+    } catch {
+      res.writeHead(400);
+      res.end("Bad Request");
+      return;
     }
-    res.writeHead(200, { "Content-Type": "application/json" });
-    res.end(JSON.stringify({ ok: true }));
-    return;
-  }
 
-  if (req.method === "GET" && url.pathname === "/api/stream") {
-    res.writeHead(200, {
-      "Content-Type": "text/event-stream; charset=utf-8",
-      "Cache-Control": "no-cache",
-      Connection: "keep-alive",
-    });
-    res.write(`event: snapshot\ndata: ${JSON.stringify({ reason: "init", ...machine.getSnapshot() })}\n\n`);
-    sseClients.add(res);
-    const keepalive = setInterval(() => {
-      try {
-        res.write(": ping\n\n");
-      } catch {
+    // Pet overlay static assets
+    if (req.method === "GET" && (url.pathname === "/pet" || url.pathname === "/pet/")) {
+      serveStaticFile(req, res, PET_WEB_DIR, "index.html");
+      return;
+    }
+    if (req.method === "GET" && url.pathname.startsWith("/pet/")) {
+      serveStaticFile(req, res, PET_WEB_DIR, url.pathname.slice("/pet/".length));
+      return;
+    }
+    if (req.method === "GET" && url.pathname.startsWith("/sprites/")) {
+      const buf = resolveSpriteBuf(url.pathname.slice("/sprites/".length));
+      if (!buf) {
+        res.writeHead(404);
+        res.end("Not found");
+        return;
+      }
+      res.writeHead(200, { "Content-Type": "image/png", "Cache-Control": "public, max-age=3600" });
+      res.end(buf);
+      return;
+    }
+    if (req.method === "GET" && url.pathname.startsWith("/animations/")) {
+      serveStaticFile(req, res, ANIMATIONS_DIR, url.pathname.slice("/animations/".length));
+      return;
+    }
+
+    // Native Control Center Window routes (loopback only)
+    if (req.method === "GET" && (url.pathname === "/panel" || url.pathname === "/panel/")) {
+      serveStaticFile(req, res, UI_DIR, "index.html");
+      return;
+    }
+    if (req.method === "GET" && (url.pathname === "/styles.css" || url.pathname === "/app.js")) {
+      serveStaticFile(req, res, UI_DIR, url.pathname.slice(1));
+      return;
+    }
+    if (req.method === "GET" && url.pathname === "/preload.js") {
+      res.writeHead(200, { "Content-Type": "application/javascript; charset=utf-8" });
+      res.end("/* native control window noop preload */");
+      return;
+    }
+
+    // Authenticated APIs
+    if (!checkBridgeToken(req, url)) {
+      res.writeHead(401, { "Content-Type": "application/json" });
+      res.end(JSON.stringify({ error: "unauthorized" }));
+      return;
+    }
+
+    if (req.method === "GET" && (url.pathname === "/api/snapshot" || url.pathname === "/api/status")) {
+      res.writeHead(200, { "Content-Type": "application/json; charset=utf-8" });
+      res.end(JSON.stringify(buildPanelSnapshot()));
+      return;
+    }
+
+    if (req.method === "GET" && url.pathname === "/api/media-manifest") {
+      res.writeHead(200, { "Content-Type": "application/json; charset=utf-8" });
+      res.end(JSON.stringify(scanVideoManifest()));
+      return;
+    }
+
+    if (req.method === "POST" && url.pathname === "/api/rescan-media") {
+      const media = scanVideoManifest();
+      broadcastSSE("media", media);
+      res.writeHead(200, { "Content-Type": "application/json; charset=utf-8" });
+      res.end(JSON.stringify({ ok: true, ...media }));
+      return;
+    }
+
+    if (req.method === "POST" && url.pathname === "/api/play-clip") {
+      const data = await readJsonBody(req);
+      const clip = resolveAllowedClip(data?.url);
+      if (!clip) {
+        res.writeHead(400, { "Content-Type": "application/json" });
+        res.end(JSON.stringify({ ok: false, error: "invalid_clip_url" }));
+        return;
+      }
+      broadcastSSE("play-clip", { mood: clip.mood, url: clip.url, name: clip.name, speed: clip.speed });
+      res.writeHead(200, { "Content-Type": "application/json" });
+      res.end(JSON.stringify({ ok: true }));
+      return;
+    }
+
+    if (req.method === "GET" && url.pathname === "/api/stream") {
+      res.writeHead(200, {
+        "Content-Type": "text/event-stream; charset=utf-8",
+        "Cache-Control": "no-cache",
+        Connection: "keep-alive",
+      });
+      res.write(`event: snapshot\ndata: ${JSON.stringify({ reason: "init", ...machine.getSnapshot() })}\n\n`);
+      sseClients.add(res);
+      const keepalive = setInterval(() => {
+        try {
+          res.write(": ping\n\n");
+        } catch {
+          clearInterval(keepalive);
+          sseClients.delete(res);
+        }
+      }, 20000);
+      req.on("close", () => {
         clearInterval(keepalive);
         sseClients.delete(res);
+      });
+      return;
+    }
+
+    if (req.method === "POST" && url.pathname === "/api/hook-event") {
+      const payload = await readJsonBody(req);
+      machine.handleHookEvent(payload);
+      res.writeHead(200, { "Content-Type": "application/json" });
+      res.end(JSON.stringify({ ok: true }));
+      return;
+    }
+
+    if (req.method === "POST" && url.pathname === "/api/settings") {
+      const patch = await readJsonBody(req);
+      const settings = machine.updateSettings(patch);
+      res.writeHead(200, { "Content-Type": "application/json" });
+      res.end(JSON.stringify({ ok: true, settings, state: machine.state, overlayRunning: Boolean(overlayProc) }));
+      return;
+    }
+
+    if (req.method === "POST" && url.pathname === "/api/interact") {
+      const rawData = await readJsonBody(req);
+      const data = isPlainObject(rawData) ? rawData : {};
+      machine.handleInteraction(data.action, data);
+      res.writeHead(200, { "Content-Type": "application/json" });
+      res.end(JSON.stringify({ ok: true, state: machine.state, settings: machine.settings }));
+      return;
+    }
+
+    if (req.method === "POST" && url.pathname === "/api/reset-position") {
+      const settings = machine.updateSettings({ position: null });
+      res.writeHead(200, { "Content-Type": "application/json" });
+      res.end(JSON.stringify({ ok: true, settings, state: machine.state }));
+      return;
+    }
+
+    if (req.method === "POST" && url.pathname === "/api/restart-overlay") {
+      stopOverlay();
+      setTimeout(() => launchOverlay(), 200);
+      res.writeHead(200, { "Content-Type": "application/json" });
+      res.end(JSON.stringify({ ok: true }));
+      return;
+    }
+
+    res.writeHead(404);
+    res.end("Not found");
+  } catch (err) {
+    if (err instanceof HttpError) {
+      if (!res.headersSent) {
+        const headers = { "Content-Type": "application/json" };
+        if (err.status === 413) {
+          headers.Connection = "close";
+        }
+        res.writeHead(err.status, headers);
+        res.end(JSON.stringify({ error: err.code }), () => {
+          if (err.status === 413) {
+            req.destroy();
+          }
+        });
       }
-    }, 20000);
-    req.on("close", () => {
-      clearInterval(keepalive);
-      sseClients.delete(res);
-    });
-    return;
+      return;
+    }
+    console.error("[pet_host] bridge request error:", err);
+    if (!res.headersSent) {
+      res.writeHead(500, { "Content-Type": "application/json" });
+      res.end(JSON.stringify({ error: "internal_error" }));
+    } else if (!res.writableEnded) {
+      res.end();
+    }
   }
-
-  if (req.method === "POST" && url.pathname === "/api/hook-event") {
-    const payload = await readJsonBody(req);
-    machine.handleHookEvent(payload);
-    res.writeHead(200, { "Content-Type": "application/json" });
-    res.end(JSON.stringify({ ok: true }));
-    return;
-  }
-
-  if (req.method === "POST" && url.pathname === "/api/settings") {
-    const patch = await readJsonBody(req);
-    const settings = machine.updateSettings(patch);
-    res.writeHead(200, { "Content-Type": "application/json" });
-    res.end(JSON.stringify({ ok: true, settings, state: machine.state, overlayRunning: Boolean(overlayProc) }));
-    return;
-  }
-
-  if (req.method === "POST" && url.pathname === "/api/interact") {
-    const data = await readJsonBody(req);
-    machine.handleInteraction(data.action, data);
-    res.writeHead(200, { "Content-Type": "application/json" });
-    res.end(JSON.stringify({ ok: true, state: machine.state, settings: machine.settings }));
-    return;
-  }
-
-  if (req.method === "POST" && url.pathname === "/api/reset-position") {
-    const settings = machine.updateSettings({ position: null });
-    res.writeHead(200, { "Content-Type": "application/json" });
-    res.end(JSON.stringify({ ok: true, settings, state: machine.state }));
-    return;
-  }
-
-  if (req.method === "POST" && url.pathname === "/api/restart-overlay") {
-    stopOverlay();
-    setTimeout(() => launchOverlay(), 200);
-    res.writeHead(200, { "Content-Type": "application/json" });
-    res.end(JSON.stringify({ ok: true }));
-    return;
-  }
-
-  res.writeHead(404);
-  res.end("Not found");
 });
 
 function writeBridgeFile(port) {
   try {
-    fs.mkdirSync(DATA_DIR, { recursive: true });
+    fs.mkdirSync(DATA_DIR, { recursive: true, mode: 0o700 });
+    try {
+      fs.chmodSync(DATA_DIR, 0o700);
+    } catch {
+      // ignore chmod failure on non-POSIX or restricted filesystems
+    }
     const tmp = `${BRIDGE_FILE}.${process.pid}.tmp`;
     fs.writeFileSync(
       tmp,
@@ -436,22 +643,22 @@ function launchOverlay() {
   }
   if (overlayProc) return;
 
-  const petUrl = `http://127.0.0.1:${bridgePort}/pet/?token=${encodeURIComponent(BRIDGE_TOKEN)}`;
-  const bridgeBase = `http://127.0.0.1:${bridgePort}`;
-  const args = [
-    "--url",
-    petUrl,
-    "--bridge",
-    bridgeBase,
-    "--token",
-    BRIDGE_TOKEN,
-    "--parent-pid",
-    String(process.pid),
-  ];
-  if (!isStandalone) args.push("--watch-antigravity");
+  const args = buildOverlayArgs({
+    bridgePort,
+    parentPid: process.pid,
+    isStandalone,
+    bridgeFile: BRIDGE_FILE,
+  });
 
-  const child = spawn(OVERLAY_BIN, args, { stdio: ["ignore", "pipe", "pipe"] });
+  const child = spawn(OVERLAY_BIN, args, { stdio: ["pipe", "pipe", "pipe"] });
   overlayProc = child;
+
+  if (child.stdin) {
+    child.stdin.on("error", () => {
+      // ignore EPIPE if overlay exits before reading stdin
+    });
+    child.stdin.end(buildOverlayStdinPayload(BRIDGE_TOKEN));
+  }
 
   child.stderr?.on("data", (d) => {
     const line = String(d).trim();
@@ -525,7 +732,7 @@ launchOverlay();
 
 // Auto-retire on disk update so Antigravity respawns fresh code cleanly
 if (!isStandalone) {
-  const watchedFiles = ["main.mjs", "state-machine.mjs", "pet-web/pet.js", "bin/GeminiPetOverlay"].map((f) => path.join(__dirname, f));
+  const watchedFiles = ["main.mjs", "overlay-launch.mjs", "state-machine.mjs", "pet-web/pet.js", "bin/GeminiPetOverlay"].map((f) => path.join(__dirname, f));
   const readSig = () =>
     watchedFiles
       .map((p) => {
@@ -617,9 +824,11 @@ if (!isStandalone) {
   app.api(
     "/api/play-clip",
     (data) => {
-      if (data && data.url) {
-        broadcastSSE("play-clip", { mood: data.mood || "", url: data.url, name: data.name || "" });
+      const clip = resolveAllowedClip(data?.url);
+      if (!clip) {
+        return { ok: false, error: "invalid_clip_url" };
       }
+      broadcastSSE("play-clip", { mood: clip.mood, url: clip.url, name: clip.name, speed: clip.speed });
       return { ok: true };
     },
     "POST"
@@ -627,5 +836,5 @@ if (!isStandalone) {
 
   await app.run();
 } else {
-  console.log(`[pet_host standalone] control center: http://127.0.0.1:${bridgePort}/panel/?token=${BRIDGE_TOKEN}`);
+  console.log(formatStandaloneBanner(bridgePort, BRIDGE_FILE));
 }

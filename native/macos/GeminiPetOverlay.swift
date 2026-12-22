@@ -1,4 +1,5 @@
 import Cocoa
+import Darwin
 import WebKit
 
 // MARK: - Custom Non-Activating Transparent Floating Panel
@@ -42,11 +43,81 @@ struct LaunchConfig {
     let watchAntigravity: Bool
 }
 
+struct BridgeFileData {
+    let token: String
+    let port: Int?
+}
+
+func defaultBridgeFilePath() -> String {
+    return FileManager.default.homeDirectoryForCurrentUser
+        .appendingPathComponent(".gemini/antigravity/gemini-pet/bridge.json")
+        .path
+}
+
+func readTokenFromStdin() -> String? {
+    guard isatty(STDIN_FILENO) == 0 else { return nil }
+    var pfd = pollfd(fd: STDIN_FILENO, events: Int16(POLLIN), revents: 0)
+    let ready = poll(&pfd, 1, 200)
+    guard ready > 0, (pfd.revents & Int16(POLLIN)) != 0 else { return nil }
+
+    let data = FileHandle.standardInput.readDataToEndOfFile()
+    guard !data.isEmpty,
+          let obj = try? JSONSerialization.jsonObject(with: data, options: []) as? [String: Any],
+          let tok = obj["token"] as? String,
+          !tok.isEmpty else {
+        return nil
+    }
+    return tok
+}
+
+func readBridgeFile(at path: String) -> BridgeFileData? {
+    let fd = open(path, O_RDONLY | O_NOFOLLOW)
+    guard fd >= 0 else { return nil }
+    defer { close(fd) }
+
+    var st = stat()
+    guard fstat(fd, &st) == 0 else { return nil }
+    guard (st.st_mode & S_IFMT) == S_IFREG else {
+        fputs("[GeminiPetOverlay] refusing non-regular bridge file: \(path)\n", stderr)
+        return nil
+    }
+    guard st.st_uid == getuid() else {
+        fputs("[GeminiPetOverlay] refusing bridge file not owned by current UID: \(path)\n", stderr)
+        return nil
+    }
+    guard (st.st_mode & (S_IRWXG | S_IRWXO)) == 0 else {
+        fputs("[GeminiPetOverlay] refusing bridge file with overly permissive mode: \(path)\n", stderr)
+        return nil
+    }
+
+    let handle = FileHandle(fileDescriptor: fd, closeOnDealloc: false)
+    let data = handle.readDataToEndOfFile()
+    guard !data.isEmpty,
+          let obj = try? JSONSerialization.jsonObject(with: data, options: []) as? [String: Any],
+          let tok = obj["token"] as? String,
+          !tok.isEmpty else {
+        return nil
+    }
+    let port = obj["port"] as? Int
+    return BridgeFileData(token: tok, port: port)
+}
+
+func buildAuthenticatedURL(base: URL, path: String, token: String) -> URL? {
+    guard var components = URLComponents(url: base, resolvingAgainstBaseURL: true) else {
+        return nil
+    }
+    components.path = path
+    if !token.isEmpty {
+        components.queryItems = [URLQueryItem(name: "token", value: token)]
+    }
+    return components.url
+}
+
 func parseArgs() -> LaunchConfig {
     let args = CommandLine.arguments
     var urlStr = ""
     var bridgeStr = ""
-    var token = ""
+    var bridgeFilePath = defaultBridgeFilePath()
     var parentPid: pid_t = 0
     var watchAntigravity = false
 
@@ -58,8 +129,8 @@ func parseArgs() -> LaunchConfig {
             if i + 1 < args.count { urlStr = args[i + 1]; i += 1 }
         case "--bridge":
             if i + 1 < args.count { bridgeStr = args[i + 1]; i += 1 }
-        case "--token":
-            if i + 1 < args.count { token = args[i + 1]; i += 1 }
+        case "--bridge-file":
+            if i + 1 < args.count { bridgeFilePath = args[i + 1]; i += 1 }
         case "--parent-pid":
             if i + 1 < args.count { parentPid = pid_t(Int32(args[i + 1]) ?? 0); i += 1 }
         case "--watch-antigravity":
@@ -70,10 +141,36 @@ func parseArgs() -> LaunchConfig {
         i += 1
     }
 
-    guard let petURL = URL(string: urlStr), let bridgeURL = URL(string: bridgeStr) else {
-        fputs("Usage: GeminiPetOverlay --url <pet-url> --bridge <http://127.0.0.1:port> [--token <tok>] [--parent-pid <pid>] [--watch-antigravity]\n", stderr)
+    var token = readTokenFromStdin() ?? ""
+    var bridgeData: BridgeFileData? = nil
+    if token.isEmpty || bridgeStr.isEmpty {
+        bridgeData = readBridgeFile(at: bridgeFilePath)
+        if token.isEmpty, let fileTok = bridgeData?.token {
+            token = fileTok
+        }
+    }
+
+    if bridgeStr.isEmpty, let port = bridgeData?.port {
+        bridgeStr = "http://127.0.0.1:\(port)"
+    }
+
+    let petPath: String
+    if !urlStr.isEmpty, let parsedPath = URLComponents(string: urlStr)?.path, !parsedPath.isEmpty {
+        petPath = parsedPath
+    } else {
+        petPath = "/pet/"
+    }
+
+    guard let bridgeURL = URL(string: bridgeStr),
+          let petURL = buildAuthenticatedURL(base: bridgeURL, path: petPath, token: token) else {
+        fputs("Usage: GeminiPetOverlay --bridge <http://127.0.0.1:port> [--url <pet-url>] [--bridge-file <path>] [--parent-pid <pid>] [--watch-antigravity]\n", stderr)
         exit(1)
     }
+
+    if token.isEmpty {
+        fputs("[GeminiPetOverlay] warning: no bridge token loaded from stdin or \(bridgeFilePath)\n", stderr)
+    }
+
     return LaunchConfig(
         petURL: petURL,
         bridgeBaseURL: bridgeURL,
@@ -262,7 +359,7 @@ final class PetAppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHand
             return
         }
 
-        guard let url = URL(string: "/panel/?token=\(config.token)", relativeTo: config.bridgeBaseURL) else { return }
+        guard let url = buildAuthenticatedURL(base: config.bridgeBaseURL, path: "/panel/", token: config.token) else { return }
 
         let rect = NSRect(x: 0, y: 0, width: 392, height: 640)
         let win = NSWindow(

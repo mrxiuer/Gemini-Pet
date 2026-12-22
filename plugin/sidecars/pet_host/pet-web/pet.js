@@ -118,7 +118,36 @@ function waitForFirstPaintedFrame(videoEl, cb) {
   }
 }
 
+function isSafeAnimationClipUrl(url) {
+  if (typeof url !== "string" || !url.startsWith("/animations/")) return false;
+  if (/[\\?#\x00-\x1f\x7f]/.test(url)) return false;
+  const rel = url.slice("/animations/".length);
+  const segments = rel.split("/");
+  if (segments.length < 2) return false;
+  for (const seg of segments) {
+    if (!seg || seg === "." || seg === "..") return false;
+    let decoded;
+    try {
+      decoded = decodeURIComponent(seg);
+    } catch {
+      return false;
+    }
+    if (!decoded || decoded === "." || decoded === ".." || decoded.includes("/") || decoded.includes("\\")) {
+      return false;
+    }
+  }
+  try {
+    const resolved = new URL(url, window.location.origin);
+    if (resolved.origin !== window.location.origin) return false;
+    if (!resolved.pathname.startsWith("/animations/")) return false;
+  } catch {
+    return false;
+  }
+  return true;
+}
+
 function playSpecificClip(url, moodKey, singleLoop = false, onOneShotDone = null, playbackRate = 1.0) {
+  if (!isSafeAnimationClipUrl(url)) return;
   const seq = ++playSeq;
   const prevVid = activeVid;
   const next = standbyVid;
@@ -494,12 +523,12 @@ function connectStream() {
   es.addEventListener("play-clip", (ev) => {
     try {
       const data = JSON.parse(ev.data);
-      if (data && data.url) {
+      if (data && isSafeAnimationClipUrl(data.url)) {
         const moodKey = data.mood || currentState.mood || "idle";
         // 点播只播一遍，播完自动切回当前真实状态（避免卡死在单段循环视频里）
         playSpecificClip(data.url, moodKey, false, () => {
           applyVisualMood(currentState.mood || "idle");
-        });
+        }, data.speed || 1.0);
       }
     } catch {
       // ignore
