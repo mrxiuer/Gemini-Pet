@@ -128,6 +128,10 @@ function pick(list) {
   return list[Math.floor(Math.random() * list.length)];
 }
 
+function isPlainObject(value) {
+  return value !== null && typeof value === "object" && !Array.isArray(value);
+}
+
 export class PetStateMachine {
   constructor(onChange) {
     this.onChange = onChange;
@@ -161,7 +165,7 @@ export class PetStateMachine {
       fs.mkdirSync(DATA_DIR, { recursive: true });
       if (fs.existsSync(SETTINGS_FILE)) {
         const parsed = JSON.parse(fs.readFileSync(SETTINGS_FILE, "utf8"));
-        return { ...DEFAULT_SETTINGS, ...parsed };
+        return isPlainObject(parsed) ? { ...DEFAULT_SETTINGS, ...parsed } : { ...DEFAULT_SETTINGS };
       }
     } catch {
       // ignore corrupted file
@@ -181,33 +185,34 @@ export class PetStateMachine {
   }
 
   updateSettings(patch) {
+    const safePatch = isPlainObject(patch) ? patch : {};
     const next = { ...this.settings };
-    if (typeof patch.visible === "boolean") next.visible = patch.visible;
-    if (typeof patch.alwaysOnTop === "boolean") next.alwaysOnTop = patch.alwaysOnTop;
-    if (typeof patch.onlyWhenAntigravityActive === "boolean") {
-      next.onlyWhenAntigravityActive = patch.onlyWhenAntigravityActive;
+    if (typeof safePatch.visible === "boolean") next.visible = safePatch.visible;
+    if (typeof safePatch.alwaysOnTop === "boolean") next.alwaysOnTop = safePatch.alwaysOnTop;
+    if (typeof safePatch.onlyWhenAntigravityActive === "boolean") {
+      next.onlyWhenAntigravityActive = safePatch.onlyWhenAntigravityActive;
     }
-    if (typeof patch.scale === "number" && Number.isFinite(patch.scale)) {
-      next.scale = Math.max(0.6, Math.min(1.8, Math.round(patch.scale * 20) / 20));
+    if (typeof safePatch.scale === "number" && Number.isFinite(safePatch.scale)) {
+      next.scale = Math.max(0.6, Math.min(1.8, Math.round(safePatch.scale * 20) / 20));
     }
-    if (typeof patch.showBubbles === "boolean") next.showBubbles = patch.showBubbles;
-    if (typeof patch.showStatusBadge === "boolean") next.showStatusBadge = patch.showStatusBadge;
-    if (typeof patch.enablePhysics === "boolean") next.enablePhysics = patch.enablePhysics;
-    if (typeof patch.enableAutoPatrol === "boolean") next.enableAutoPatrol = patch.enableAutoPatrol;
-    if (typeof patch.dndMode === "boolean") next.dndMode = patch.dndMode;
-    if (typeof patch.idleSleepSeconds === "number" && Number.isFinite(patch.idleSleepSeconds)) {
-      next.idleSleepSeconds = Math.max(30, Math.min(3600, Math.round(patch.idleSleepSeconds)));
+    if (typeof safePatch.showBubbles === "boolean") next.showBubbles = safePatch.showBubbles;
+    if (typeof safePatch.showStatusBadge === "boolean") next.showStatusBadge = safePatch.showStatusBadge;
+    if (typeof safePatch.enablePhysics === "boolean") next.enablePhysics = safePatch.enablePhysics;
+    if (typeof safePatch.enableAutoPatrol === "boolean") next.enableAutoPatrol = safePatch.enableAutoPatrol;
+    if (typeof safePatch.dndMode === "boolean") next.dndMode = safePatch.dndMode;
+    if (typeof safePatch.idleSleepSeconds === "number" && Number.isFinite(safePatch.idleSleepSeconds)) {
+      next.idleSleepSeconds = Math.max(30, Math.min(3600, Math.round(safePatch.idleSleepSeconds)));
     }
-    if (patch.position === null) {
+    if (safePatch.position === null) {
       next.position = null;
     } else if (
-      patch.position &&
-      typeof patch.position.x === "number" &&
-      typeof patch.position.y === "number"
+      safePatch.position &&
+      typeof safePatch.position.x === "number" &&
+      typeof safePatch.position.y === "number"
     ) {
       next.position = {
-        x: Math.round(patch.position.x),
-        y: Math.round(patch.position.y),
+        x: Math.round(safePatch.position.x),
+        y: Math.round(safePatch.position.y),
       };
     }
 
@@ -254,13 +259,14 @@ export class PetStateMachine {
   }
 
   handleHookEvent(payload = {}) {
-    const ev = String(payload.event || "");
+    const safePayload = isPlainObject(payload) ? payload : {};
+    const ev = String(safePayload.event || "");
     const now = Date.now();
     this.state.lastEvent = ev;
     this.state.lastActivityAt = now;
     this.state.manualPreview = false;
-    if (payload.conversationId) {
-      this.state.lastConversationId = payload.conversationId;
+    if (safePayload.conversationId) {
+      this.state.lastConversationId = safePayload.conversationId;
     }
 
     if (ev === "SessionStart") {
@@ -277,7 +283,7 @@ export class PetStateMachine {
     if (ev === "PreInvocation") {
       // 如果刚执行完工具进入下一轮调用，不要把刚进入的 working 立刻硬闪成 thinking，
       // 首次调用或非活跃状态切 thinking
-      const inv = Number(payload.invocationNum || 1);
+      const inv = Number(safePayload.invocationNum || 1);
       if (inv <= 1 || this.state.mood === "idle" || this.state.mood === "sleep" || this.state.mood === "alert") {
         this.setMood("thinking", {
           badge: "?",
@@ -298,8 +304,8 @@ export class PetStateMachine {
     }
 
     if (ev === "PostToolUse") {
-      const toolName = String(payload.toolName || "").toLowerCase();
-      const toolErr = String(payload.toolError || "").trim();
+      const toolName = String(safePayload.toolName || "").toLowerCase();
+      const toolErr = String(safePayload.toolError || "").trim();
       this.state.lastTool = toolName;
 
       if (toolErr) {
@@ -361,8 +367,8 @@ export class PetStateMachine {
     }
 
     if (ev === "Stop") {
-      const reason = String(payload.terminationReason || "NO_TOOL_CALL");
-      const fullyIdle = payload.fullyIdle !== false;
+      const reason = String(safePayload.terminationReason || "NO_TOOL_CALL");
+      const fullyIdle = safePayload.fullyIdle !== false;
 
       if (reason === "ERROR") {
         this.setMood("error", {
@@ -485,7 +491,8 @@ export class PetStateMachine {
     }
 
     if (action === "preview") {
-      const mood = String(extra.mood || "idle");
+      const safeExtra = isPlainObject(extra) ? extra : {};
+      const mood = String(safeExtra.mood || "idle");
       const badgeMap = {
         idle: "",
         thinking: "?",

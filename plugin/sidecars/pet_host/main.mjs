@@ -159,21 +159,79 @@ function consumeFallbackEvent() {
 
 let bridgePort = 0;
 
+const MAX_JSON_BODY_BYTES = 65536;
+
+class HttpError extends Error {
+  constructor(status, code) {
+    super(code);
+    this.status = status;
+    this.code = code;
+  }
+}
+
+function isPlainObject(value) {
+  return value !== null && typeof value === "object" && !Array.isArray(value);
+}
+
 function readJsonBody(req) {
-  return new Promise((resolve) => {
-    let body = "";
-    req.on("data", (c) => {
-      body += c;
-      if (body.length > 65536) req.destroy();
-    });
-    req.on("end", () => {
-      try {
-        resolve(body ? JSON.parse(body) : {});
-      } catch {
-        resolve({});
+  return new Promise((resolve, reject) => {
+    const chunks = [];
+    let totalBytes = 0;
+    let settled = false;
+
+    const finish = (fn, value) => {
+      if (settled) return;
+      settled = true;
+      fn(value);
+    };
+
+    const contentLength = Number(req.headers["content-length"]);
+    if (Number.isFinite(contentLength) && contentLength > MAX_JSON_BODY_BYTES) {
+      req.pause();
+      finish(reject, new HttpError(413, "payload_too_large"));
+      return;
+    }
+
+    req.on("data", (chunk) => {
+      if (settled) return;
+      const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(String(chunk), "utf8");
+      totalBytes += Buffer.byteLength(buf);
+      if (totalBytes > MAX_JSON_BODY_BYTES) {
+        req.pause();
+        finish(reject, new HttpError(413, "payload_too_large"));
+        return;
       }
+      chunks.push(buf);
     });
-    req.on("error", () => resolve({}));
+
+    req.on("end", () => {
+      if (settled) return;
+      const raw = Buffer.concat(chunks, totalBytes).toString("utf8").trim();
+      if (!raw) {
+        finish(resolve, {});
+        return;
+      }
+      let parsed;
+      try {
+        parsed = JSON.parse(raw);
+      } catch {
+        finish(reject, new HttpError(400, "invalid_json"));
+        return;
+      }
+      if (!isPlainObject(parsed)) {
+        finish(reject, new HttpError(400, "invalid_json"));
+        return;
+      }
+      finish(resolve, parsed);
+    });
+
+    req.on("error", () => {
+      finish(reject, new HttpError(400, "invalid_json"));
+    });
+
+    req.on("close", () => {
+      finish(reject, new HttpError(400, "request_aborted"));
+    });
   });
 }
 
@@ -246,6 +304,7 @@ function buildPanelSnapshot() {
 }
 
 const bridgeServer = http.createServer(async (req, res) => {
+  try {
   const url = new URL(req.url || "/", "http://127.0.0.1");
 
   // Pet overlay static assets
@@ -365,7 +424,8 @@ const bridgeServer = http.createServer(async (req, res) => {
   }
 
   if (req.method === "POST" && url.pathname === "/api/interact") {
-    const data = await readJsonBody(req);
+    const rawData = await readJsonBody(req);
+    const data = isPlainObject(rawData) ? rawData : {};
     machine.handleInteraction(data.action, data);
     res.writeHead(200, { "Content-Type": "application/json" });
     res.end(JSON.stringify({ ok: true, state: machine.state, settings: machine.settings }));
@@ -389,6 +449,30 @@ const bridgeServer = http.createServer(async (req, res) => {
 
   res.writeHead(404);
   res.end("Not found");
+  } catch (err) {
+    if (err instanceof HttpError) {
+      if (!res.headersSent) {
+        const headers = { "Content-Type": "application/json" };
+        if (err.status === 413) {
+          headers.Connection = "close";
+        }
+        res.writeHead(err.status, headers);
+        res.end(JSON.stringify({ error: err.code }), () => {
+          if (err.status === 413) {
+            req.destroy();
+          }
+        });
+      }
+      return;
+    }
+    console.error("[pet_host] bridge request error:", err);
+    if (!res.headersSent) {
+      res.writeHead(500, { "Content-Type": "application/json" });
+      res.end(JSON.stringify({ error: "internal_error" }));
+    } else if (!res.writableEnded) {
+      res.end();
+    }
+  }
 });
 
 function writeBridgeFile(port) {
