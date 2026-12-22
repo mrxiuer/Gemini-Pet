@@ -11,6 +11,11 @@ import fs from "node:fs";
 import http from "node:http";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import {
+  buildOverlayArgs,
+  buildOverlayStdinPayload,
+  formatStandaloneBanner,
+} from "./overlay-launch.mjs";
 import { DATA_DIR, PetStateMachine } from "./state-machine.mjs";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -436,22 +441,22 @@ function launchOverlay() {
   }
   if (overlayProc) return;
 
-  const petUrl = `http://127.0.0.1:${bridgePort}/pet/?token=${encodeURIComponent(BRIDGE_TOKEN)}`;
-  const bridgeBase = `http://127.0.0.1:${bridgePort}`;
-  const args = [
-    "--url",
-    petUrl,
-    "--bridge",
-    bridgeBase,
-    "--token",
-    BRIDGE_TOKEN,
-    "--parent-pid",
-    String(process.pid),
-  ];
-  if (!isStandalone) args.push("--watch-antigravity");
+  const args = buildOverlayArgs({
+    bridgePort,
+    parentPid: process.pid,
+    isStandalone,
+    bridgeFile: BRIDGE_FILE,
+  });
 
-  const child = spawn(OVERLAY_BIN, args, { stdio: ["ignore", "pipe", "pipe"] });
+  const child = spawn(OVERLAY_BIN, args, { stdio: ["pipe", "pipe", "pipe"] });
   overlayProc = child;
+
+  if (child.stdin) {
+    child.stdin.on("error", () => {
+      // ignore EPIPE if overlay exits before reading stdin
+    });
+    child.stdin.end(buildOverlayStdinPayload(BRIDGE_TOKEN));
+  }
 
   child.stderr?.on("data", (d) => {
     const line = String(d).trim();
@@ -525,7 +530,7 @@ launchOverlay();
 
 // Auto-retire on disk update so Antigravity respawns fresh code cleanly
 if (!isStandalone) {
-  const watchedFiles = ["main.mjs", "state-machine.mjs", "pet-web/pet.js", "bin/GeminiPetOverlay"].map((f) => path.join(__dirname, f));
+  const watchedFiles = ["main.mjs", "overlay-launch.mjs", "state-machine.mjs", "pet-web/pet.js", "bin/GeminiPetOverlay"].map((f) => path.join(__dirname, f));
   const readSig = () =>
     watchedFiles
       .map((p) => {
@@ -627,5 +632,5 @@ if (!isStandalone) {
 
   await app.run();
 } else {
-  console.log(`[pet_host standalone] control center: http://127.0.0.1:${bridgePort}/panel/?token=${BRIDGE_TOKEN}`);
+  console.log(formatStandaloneBanner(bridgePort, BRIDGE_FILE));
 }
