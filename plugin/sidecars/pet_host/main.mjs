@@ -245,7 +245,44 @@ function buildPanelSnapshot() {
   };
 }
 
+function isAllowedBridgeRequest(req) {
+  const port = bridgePort || bridgeServer.address()?.port || 0;
+  if (!port) return false;
+
+  const rawHost = req.headers.host;
+  if (typeof rawHost !== "string") return false;
+  const host = rawHost.toLowerCase();
+  if (
+    host !== `127.0.0.1:${port}` &&
+    host !== `localhost:${port}` &&
+    host !== `[::1]:${port}`
+  ) {
+    return false;
+  }
+
+  const rawOrigin = req.headers.origin;
+  if (rawOrigin !== undefined) {
+    if (typeof rawOrigin !== "string") return false;
+    const origin = rawOrigin.toLowerCase();
+    if (
+      origin !== `http://127.0.0.1:${port}` &&
+      origin !== `http://localhost:${port}` &&
+      origin !== `http://[::1]:${port}`
+    ) {
+      return false;
+    }
+  }
+
+  return true;
+}
+
 const bridgeServer = http.createServer(async (req, res) => {
+  if (!isAllowedBridgeRequest(req)) {
+    res.writeHead(403, { "Content-Type": "application/json" });
+    res.end(JSON.stringify({ error: "forbidden" }));
+    return;
+  }
+
   const url = new URL(req.url || "/", "http://127.0.0.1");
 
   // Pet overlay static assets
